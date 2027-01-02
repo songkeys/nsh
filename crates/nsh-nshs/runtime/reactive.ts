@@ -35,6 +35,8 @@ export class Owner {
   disposed: boolean = false;
   /** `CLEAN`, `PENDING` or `STALE` (computations only). */
   state: number = CLEAN;
+  /** What the host knows it by once it binds a shortcut (0: not yet). */
+  number: number = 0;
   constructor(owner: Owner | null) {
     this.owner = owner;
   }

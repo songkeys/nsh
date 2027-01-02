@@ -44,6 +44,8 @@ type ExitHandler = Rc<dyn Fn(i32)>;
 #[derive(Default)]
 pub(crate) struct Shared {
     pub(crate) ops: RefCell<Vec<Op>>,
+    /// How many times `ops` were taken: what JS did since is of one turn.
+    pub(crate) turn: Cell<u32>,
     /// Where in `ops` each run of one component's props begins and ends:
     /// the ops one element update wrote together, as only the writer knows.
     pub(crate) prop_runs: RefCell<nsh_core::PropRuns>,
@@ -1079,6 +1081,7 @@ impl Host {
     }
 
     fn move_ops(&self, out: &mut Vec<Op>) {
+        self.shared.turn.set(self.shared.turn.get().wrapping_add(1));
         let mut ops = self.shared.ops.borrow_mut();
         if out.is_empty() {
             std::mem::swap(out, &mut ops);
