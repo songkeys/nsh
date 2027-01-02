@@ -6954,6 +6954,58 @@ fn a_views_shortcuts_join_jss_and_run_in_the_core() {
     assert_eq!(tables(&c.commit().unwrap()), [vec![1]]);
 }
 
+/// Two shortcuts, each in an effect that binds it again with every press but
+/// the third, which leaves the second out. They show what they ran.
+#[component]
+fn ShortcutsBoundAgain() -> impl IntoElement {
+    let presses = signal(0);
+    let shown = signal(String::new());
+    for number in 1..=2 {
+        effect(move || {
+            let presses = presses.get();
+            if (number, presses) != (2, 3) {
+                on_key(&format!("mod+{number}"), move |_| {
+                    shown.set(format!("{number} after {presses}"));
+                });
+            }
+        });
+    }
+    view()
+        .on_press(move |_: &()| presses.update(|n| *n += 1))
+        .child(text(move || shown.get()))
+}
+
+#[test]
+fn a_shortcut_bound_again_hears_a_key_the_platform_matched_before() {
+    let mut c = core();
+    c.mount_root(&Root::new::<ShortcutsBoundAgain>(|| ()));
+    let batch = c.commit().unwrap();
+    let host = root_host(&batch);
+    let table = batch.items.iter().find_map(|i| match i {
+        MountItem::Keymap(k) => Some(k.bindings().iter().map(|b| b.id).collect::<Vec<u32>>()),
+        _ => None,
+    });
+    // The keys come as the ids of the first table.
+    let table = table.unwrap();
+    let mut press = |times: usize| {
+        for _ in 0..times {
+            assert!(c.component_event(host, EventKind::Press, &EventPayload::None));
+        }
+        let mut shown = Vec::new();
+        for &id in &table {
+            let key = EventPayload::Value(crate::PayloadValue::Number(f64::from(id)));
+            assert!(c.component_event(ROOT_ID, EventKind::KeyCommand, &key));
+            shown.extend(c.commit().iter().flat_map(texts));
+        }
+        shown
+    };
+    assert_eq!(press(1), ["1 after 1", "2 after 1"]);
+    assert_eq!(press(1), ["1 after 2", "2 after 2"]);
+    assert_eq!(press(1), ["1 after 3"]);
+    // The second is back, but the platform had a table without it.
+    assert_eq!(press(1), ["1 after 4"]);
+}
+
 #[component]
 fn DetachedShortcutOwner() -> impl IntoElement {
     on_key("escape", |_| {});

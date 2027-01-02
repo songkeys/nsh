@@ -7,6 +7,7 @@ import {
   action as actionOf,
   bind as bindKeys,
   bindAction,
+  boundAgain,
   keystrokesFor as keystrokesOf,
   label as labelOf,
   load as loadTable,
@@ -16,7 +17,7 @@ import {
   unbind,
   windowOf,
 } from "native:nsh-keymap";
-import { undoWithOwner } from "nsh-reactive";
+import { currentOwner, undoWithOwner } from "nsh-reactive";
 import { setRootHandler } from "nsh:rt";
 import { currentWindowNode, focusWindow, inWindowOf, whenFirstWindowOpens } from "nsh:windows";
 // The declarations' types (the module imports `nsh:impl`, which imports
@@ -74,8 +75,12 @@ function onKeyCommand(id: number): void {
     return;
   }
   const json = actionOf(id);
-  // A binding removed since the platform matched it.
-  if (json === "") return;
+  if (json === "") {
+    // A binding removed since the platform matched it, or made again.
+    const again = boundAgain(id);
+    if (again !== 0) onKeyCommand(again);
+    return;
+  }
   const event: ActionEvent = JSON.parse(json);
   for (let i = actionHandlers.length - 1; i >= 0; i--) {
     const h = actionHandlers[i];
@@ -84,6 +89,17 @@ function onKeyCommand(id: number): void {
       return;
     }
   }
+}
+
+/** The numbers given to owners ([`Owner.number`]). */
+let owners = 0;
+
+/** The current owner's number, 0 without one. */
+function ownerNumber(): number {
+  const owner = currentOwner();
+  if (owner === null) return 0;
+  if (owner.number === 0) owner.number = ++owners;
+  return owner.number;
 }
 
 function optionsJson(options: any): string {
@@ -127,7 +143,7 @@ function bindAny(first: any, second: any, third: any): (() => void) | null {
     }
   }
   const focus = options !== undefined && options !== null && !!options.forFocus && (options.scope === undefined || options.scope === null);
-  const firstId = bindKeys(JSON.stringify(keys), json, focus ? focusWindow() : currentWindowNode());
+  const firstId = bindKeys(JSON.stringify(keys), json, focus ? focusWindow() : currentWindowNode(), ownerNumber());
   const count = keys.length;
   // (Bound as the implicit first window renders, before it is one: the keys
   // of a focus are of that window once it opens.)
@@ -140,7 +156,8 @@ function bindAny(first: any, second: any, third: any): (() => void) | null {
   const remove = (): void => {
     if (done) return;
     done = true;
-    for (let i = 0; i < count; i++) bindings.delete(firstId + i);
+    const end = firstId + count;
+    for (let id = firstId; id < end; id++) bindings.delete(id);
     unbind(firstId, count);
     listen();
   };

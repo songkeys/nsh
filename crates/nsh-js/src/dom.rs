@@ -1522,6 +1522,11 @@ pub(crate) fn push_op(cx: *mut JsContext, op: Op) -> Result<(), JsValue> {
     dom(cx).push(cx, op)
 }
 
+/// The number of the turn ([`Shared::turn`]).
+pub(crate) fn turn(cx: *mut JsContext) -> u32 {
+    dom(cx).shared.turn.get()
+}
+
 /// An element update starts ([`end_prop_run`] ends it).
 pub(crate) fn begin_prop_run(cx: *mut JsContext) {
     dom(cx).begin_prop_run();

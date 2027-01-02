@@ -576,6 +576,10 @@ fn modifier<'a>(
 }
 
 pub(crate) fn parse_key(text: &str, key: &str) -> Result<Key, KeystrokeError> {
+    // Most keys: none of these is a name, nor typed with Shift.
+    if let [c @ (b'a'..=b'z' | b'0'..=b'9')] = *key.as_bytes() {
+        return Ok(Key::Char(c.into()));
+    }
     if let Some(&(_, named)) = NAMED.iter().find(|(name, _)| *name == key) {
         return Ok(named);
     }
@@ -1206,6 +1210,96 @@ impl Keymap {
     }
 }
 
+/// The bindings undone of late, for a key that was on its way meanwhile. `B`
+/// is who made one, with whatever else tells it from another.
+///
+/// The app hears of a key after the platform matched it. An effect may have
+/// run again in between, which undoes its bindings and makes them anew, so the
+/// key comes with the id of one that is gone. If the same `B` made the same one
+/// again in that very turn, the platform has never had a table without it: the
+/// key is for the new one. Made later or by another `B`, it may be one the user
+/// did not know of yet.
+#[doc(hidden)]
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Undone<B> {
+    /// Oldest first.
+    notes: Vec<Note<B>>,
+}
+
+/// A binding that was undone.
+#[derive(Debug)]
+struct Note<B> {
+    binding: KeyBinding,
+    by: B,
+    /// The turn it was made in, and the one it was undone in.
+    made: u32,
+    undone: u32,
+}
+
+/// At least so many of the last notes stay, and all of the turn that runs.
+const NOTES: usize = 64;
+
+impl<B> Default for Undone<B> {
+    fn default() -> Self {
+        Self { notes: Vec::new() }
+    }
+}
+
+impl<B: PartialEq> Undone<B> {
+    /// Notes `binding` of `by`, made in turn `made` and undone in turn `now`. A
+    /// turn ends where the platform gets a table.
+    pub fn push(&mut self, binding: KeyBinding, by: B, made: u32, now: u32) {
+        // The platform never had it.
+        if made == now {
+            return;
+        }
+        if self.notes.len() == self.notes.capacity() {
+            self.make_room(now);
+        }
+        self.notes.push(Note {
+            binding,
+            by,
+            made,
+            undone: now,
+        });
+    }
+
+    /// Forgets the old ones before the notes take more memory.
+    #[cold]
+    fn make_room(&mut self, now: u32) {
+        let before = self.notes.partition_point(|n| n.undone != now);
+        let old = self.notes.len().saturating_sub(NOTES);
+        self.notes.drain(..before.min(old));
+        self.notes.reserve(NOTES);
+    }
+
+    /// The binding a key that comes as `id`, which is gone, is for now: of
+    /// `bindings`, oldest first, each with who made it and in which turn.
+    pub fn instead(
+        &self,
+        id: u32,
+        bindings: impl Iterator<Item = (KeyBinding, B, u32)> + Clone,
+    ) -> Option<u32> {
+        let mut gone = self.notes.iter().find(|n| n.binding.id == id)?;
+        loop {
+            let again = |binding: &KeyBinding, by: &B, made: u32| {
+                let id = gone.binding.id;
+                made == gone.undone
+                    && *by == gone.by
+                    && KeyBinding { id, ..*binding } == gone.binding
+            };
+            let now = bindings.clone().filter(|(b, by, made)| again(b, by, *made));
+            if let Some((binding, ..)) = now.last() {
+                return Some(binding.id);
+            }
+            // That one may be gone as well, since a later turn.
+            let mut noted = self.notes.iter().rev();
+            gone = noted.find(|n| again(&n.binding, &n.by, n.made))?;
+        }
+    }
+}
+
 /// Whether `text`, typed with `modifiers`, is text a binding of typed
 /// characters takes ([`Keymap::find_typed`]).
 fn is_typed_text(text: &str, modifiers: Modifiers, apple: bool) -> bool {
@@ -1234,6 +1328,50 @@ pub fn typed_payload(id: u32, text: &str) -> crate::EventPayload {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tab as binding `id`.
+    fn tab(id: u32) -> KeyBinding {
+        let key = Keystroke::parse_with("tab", false).unwrap();
+        KeyBinding::new(id, key, When::Auto, false)
+    }
+
+    #[test]
+    fn a_late_key_is_for_the_same_binding_made_again_in_that_turn() {
+        let mut undone = Undone::default();
+        // Made again in turn 1, and in turn 2 twice.
+        undone.push(tab(1), "effect", 0, 1);
+        undone.push(tab(2), "effect", 1, 2);
+        undone.push(tab(3), "effect", 2, 2);
+        for id in [1, 2] {
+            let now = [(tab(4), "effect", 2)];
+            assert_eq!(undone.instead(id, now.into_iter()), Some(4));
+        }
+        for other in [
+            (tab(4), "effect", 3),
+            (tab(4), "another", 2),
+            (tab(4).passing_through(true), "effect", 2),
+        ] {
+            assert_eq!(undone.instead(1, [other].into_iter()), None);
+        }
+    }
+
+    #[test]
+    fn the_bindings_undone_last_are_known() {
+        let mut undone = Undone::default();
+        let known = |undone: &Undone<()>, id| {
+            let now = [(tab(0), (), undone.notes.last().unwrap().undone)];
+            undone.instead(id, now.into_iter()).is_some()
+        };
+        // All of a turn, however many.
+        let many = NOTES as u32 * 3;
+        (1..=many).for_each(|id| undone.push(tab(id), (), 0, 1));
+        assert!(known(&undone, 1) && known(&undone, many));
+        // Those of many turns do not add up.
+        for turn in 2..many * 3 {
+            undone.push(tab(many + turn), (), turn - 1, turn);
+            assert!((NOTES..NOTES * 4).contains(&(undone.notes.len() - 1)));
+        }
+    }
 
     fn typed_table() -> Keymap {
         let any = Keystroke::parse_with("a", false).unwrap();

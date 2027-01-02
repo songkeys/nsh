@@ -541,7 +541,7 @@ impl ActionKeymap {
 
     /// Every keystroke the keymap mentions, once each.
     pub fn keystrokes(&self) -> Vec<Keystroke> {
-        let mut seen = FxHashSet::default();
+        let mut seen = FxHashSet::with_capacity_and_hasher(self.bindings.len(), Default::default());
         self.bindings
             .iter()
             .map(|b| b.keystroke)

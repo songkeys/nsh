@@ -1,0 +1,57 @@
+name: Shortcuts bound again
+on:
+  push:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTUP_TOOLCHAIN: "1.101.0"
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  RUST_MIN_STACK: "268435456"
+jobs:
+  korean:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: web-view-probe-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            web-view-probe-${{ hashFiles('Cargo.lock') }}-
+            web-view-probe-
+      - name: Korean, while the hosts are built
+        shell: powershell
+        run: |
+          Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "Add-WindowsCapability -Online -Name 'Language.Basic~~~ko-KR~0.0.1.0' *> C:\korean.txt; 'done' > C:\korean.done"
+      - name: Build
+        shell: bash
+        run: |
+          export RUSTC="$(rustup which rustc)"
+          mkdir -p rt/after/windows rt/before
+          curl -sSfL -o nsh.zip https://github.com/longbridge/nsh/releases/download/nightly/nsh-windows-x86_64.zip
+          /c/Windows/System32/tar.exe -xf nsh.zip -C rt/before; rm nsh.zip; find rt/before -name '*.exe'
+          cargo build -p nsh-cli -p nsh-windows-host
+          cp target/debug/nsh-windows-host.exe rt/after/windows/
+      - name: Type
+        shell: powershell
+        timeout-minutes: 30
+        run: |
+          for ($i = 0; $i -lt 900 -and !(Test-Path C:\korean.done); $i++) { Start-Sleep 1 }
+          "waited $i s for the language"; Get-Content C:\korean.txt
+          Set-WinUserLanguageList ko-KR -Force; Start-Sleep 3
+          "keyboards: " + ((Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -join ' ')
+          & .\probe\script\privacy.ps1
+          foreach ($rt in 'before', 'after') { if (Test-Path "rt\$rt") { "=== $rt"; & .\probe\script\type.ps1 $rt $rt } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures/**/*.png
+          if-no-files-found: ignore
