@@ -3423,9 +3423,15 @@ fn without_items_ios_mounts_what_the_other_platforms_do() {
     assert_eq!(ios, mounted(Os::Android));
 }
 
+#[derive(Clone, PartialEq, Props)]
+struct NestedMenusProps {
+    #[prop(default)]
+    chip_disabled: bool,
+}
+
 /// A row with a context menu, and a chip inside it with its own.
 #[component]
-fn NestedMenus() -> impl IntoElement {
+fn NestedMenus(props: NestedMenusProps) -> impl IntoElement {
     view().pt(px(100.0)).child(
         context_menu()
             .trigger(
@@ -3436,6 +3442,7 @@ fn NestedMenus() -> impl IntoElement {
                                 .test_id("chip")
                                 .w(px(100.0))
                                 .h(px(30.0))
+                                .disabled(props.chip_disabled)
                                 .child(text("Chip")),
                         )
                         .child(menu_item().child(text("Chip item"))),
@@ -3493,6 +3500,22 @@ fn a_held_finger_on_a_nested_trigger_opens_the_inner_menu_alone() {
     hold_on(&mut app, vec![row]);
     app.app.wait_for("Row item").unwrap();
     assert!(!app.app.shows("Chip item"));
+}
+
+/// As a secondary click on it goes on to the trigger around it.
+#[test]
+fn a_held_finger_on_a_disabled_trigger_opens_the_menu_around_it() {
+    let root = nsh_testing::windowed_root_with::<NestedMenus>(|| NestedMenusProps {
+        chip_disabled: true,
+    });
+    let mut app = start_on(root, Os::Windows);
+    let (row, chip) = {
+        let seen = app.seen.lock().unwrap();
+        (seen.test_ids["row"], seen.test_ids["chip"])
+    };
+    hold_on(&mut app, vec![chip, row]);
+    app.app.wait_for("Row item").unwrap();
+    assert!(!app.app.shows("Chip item"), "the disabled trigger's menu");
 }
 
 /// An enabled `ContextMenu`'s trigger, a disabled one's and a plain view
