@@ -6986,8 +6986,7 @@ fn shortcut_tables(batch: Option<MountBatch>) -> Vec<Vec<u32>> {
 /// A key the platform matched as its binding `id` comes, as an engine hears it.
 fn hear_shortcut(c: &mut Core<FakeEngine>, id: u32) {
     let key = EventPayload::Value(crate::PayloadValue::Number(f64::from(id)));
-    let (root, key) = c.event_target(ROOT_ID, EventKind::KeyCommand, key);
-    assert!(c.component_event(root, EventKind::KeyCommand, &key));
+    assert!(c.component_event(ROOT_ID, EventKind::KeyCommand, &key));
 }
 
 #[test]

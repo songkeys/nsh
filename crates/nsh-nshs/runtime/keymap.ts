@@ -15,10 +15,11 @@ import {
   onAction as onActionId,
   scopeTo,
   unbind,
+  windowOf,
 } from "native:nsh-keymap";
 import { currentOwner, undoWithOwner } from "nsh-reactive";
 import { setRootHandler } from "nsh:rt";
-import { currentWindowNode, focusWindow, whenFirstWindowOpens } from "nsh:windows";
+import { currentWindowNode, focusWindow, inWindowOf, whenFirstWindowOpens } from "nsh:windows";
 // The declarations' types (the module imports `nsh:impl`, which imports
 // this one: types only).
 import type { ActionEvent, KeyBindingOptions, Keymap, KeymapSection } from "nsh:decl.d.ts";
@@ -68,11 +69,12 @@ function listen(): void {
 
 /** The root's `onKeyCommand(id)`: runs the binding's handler with
  * `{ keystroke }` (as written), or the newest handler of the action the
- * key runs with `{ action, args, keystroke }`. */
+ * key runs with `{ action, args, keystroke }`. Each is of the window the
+ * binding fires in, which `colorScheme()` in it reads. */
 function onKeyCommand(id: number): void {
   const binding = bindings.get(id);
   if (binding !== undefined) {
-    binding.handler({ keystroke: binding.keystroke });
+    inWindowOf(windowOf(id), (): void => binding.handler({ keystroke: binding.keystroke }));
     return;
   }
   const json = actionOf(id);
@@ -82,7 +84,7 @@ function onKeyCommand(id: number): void {
   for (let i = actionHandlers.length - 1; i >= 0; i--) {
     const h = actionHandlers[i];
     if (h.name === event.action) {
-      h.handler(event);
+      inWindowOf(0, (): void => h.handler(event));
       return;
     }
   }

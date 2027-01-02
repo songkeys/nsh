@@ -285,6 +285,13 @@ pub(crate) fn module(shared: &Rc<RefCell<Shared>>) -> HostModule {
             bindings.update(id as u32, |b| b.in_window(window as NodeId));
         }
     });
+    // The window binding `id` fires in, as its root node (0: any).
+    let s = shared.clone();
+    let module = module.func("windowOf", move |id: f64| -> f64 {
+        let s = s.borrow();
+        let binding = s.keymap.bindings.get(id as u32);
+        binding.and_then(|(b, ..)| b.window).map_or(0.0, f64::from)
+    });
     // Undoes the bindings `ids`, the newest first, as an owner undoes its own.
     let s = shared.clone();
     let module = module.func("unbind", move |ids: Vec<f64>| {
