@@ -30,7 +30,7 @@
 
 use std::fmt;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use serde_json::Value;
 
 use crate::{
@@ -391,9 +391,6 @@ pub struct ActionKeymap {
     apple: bool,
     /// Oldest first.
     bindings: Vec<Binding>,
-    /// Where the newest binding of a keystroke at the root (with no context)
-    /// is in `bindings`.
-    roots: FxHashMap<Keystroke, usize>,
 }
 
 impl ActionKeymap {
@@ -403,7 +400,6 @@ impl ActionKeymap {
         ActionKeymap {
             apple,
             bindings: Vec::new(),
-            roots: FxHashMap::default(),
         }
     }
 
@@ -472,9 +468,7 @@ impl ActionKeymap {
                 });
             }
         }
-        for binding in added {
-            self.add(binding);
-        }
+        self.bindings.extend(added);
         Ok(())
     }
 
@@ -488,19 +482,12 @@ impl ActionKeymap {
     ) -> Result<(), ActionError> {
         let keystroke = self.keystroke(keys)?;
         let context = context.map(ContextPredicate::parse).transpose()?;
-        self.add(Binding {
+        self.bindings.push(Binding {
             keystroke,
             context,
             action,
         });
         Ok(())
-    }
-
-    fn add(&mut self, binding: Binding) {
-        if binding.context.is_none() {
-            self.roots.insert(binding.keystroke, self.bindings.len());
-        }
-        self.bindings.push(binding);
     }
 
     fn keystroke(&self, keys: &str) -> Result<Keystroke, ActionError> {
@@ -526,8 +513,12 @@ impl ActionKeymap {
                 return found.action.as_ref();
             }
         }
-        let root = self.roots.get(keystroke)?;
-        self.bindings[*root].action.as_ref()
+        // Few bindings are at the root, so that is asked before the key is.
+        self.bindings
+            .iter()
+            .rev()
+            .find(|b| b.context.is_none() && &b.keystroke == keystroke)
+            .and_then(|b| b.action.as_ref())
     }
 
     /// The keystrokes that run `action` in `chain` now (for a menu's or a

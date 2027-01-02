@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use nsh_core::{EventKind, EventPayload, NodeId, Op};
 use nshs::Vm;
 
-use crate::{Covered, Shared, errors, keymap, payload};
+use crate::{Covered, Shared, errors, payload};
 
 /// A running app.
 pub struct App {
@@ -128,7 +128,6 @@ impl App {
         bridge.sweep();
         let released = {
             let mut s = self.shared.borrow_mut();
-            keymap::send(&mut s);
             s.runs.take(out.len(), runs);
             // (The caller gives a large buffer's memory back.)
             match out.is_empty() {
@@ -164,9 +163,7 @@ impl App {
 
     /// Whether ops are waiting.
     pub fn has_pending_ops(&self) -> bool {
-        let mut s = self.shared.borrow_mut();
-        keymap::send(&mut s);
-        !s.ops.is_empty()
+        !self.shared.borrow().ops.is_empty()
     }
 
     /// Gives event `kind` on node `id` to its handler.

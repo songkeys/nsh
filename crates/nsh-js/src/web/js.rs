@@ -1039,11 +1039,6 @@ pub(crate) fn is_iterable(cx: Ctx, v: Raw) -> R<bool> {
 /// The own enumerable string keys of `obj`, with their values (a WebIDL
 /// record).
 pub(crate) fn record(cx: Ctx, obj: Raw) -> R<Vec<(String, V)>> {
-    entries(cx, obj, |key| to_string(cx, key.raw()))
-}
-
-/// [`record`] with what `read` makes of each key.
-pub(crate) fn entries<K>(cx: Ctx, obj: Raw, read: impl Fn(V) -> R<K>) -> R<Vec<(K, V)>> {
     let mut tab: *mut qjs::JSPropertyEnum = ptr::null_mut();
     let mut len: u32 = 0;
     let flags = qjs::JS_GPN_STRING_MASK | qjs::JS_GPN_ENUM_ONLY;
@@ -1058,7 +1053,7 @@ pub(crate) fn entries<K>(cx: Ctx, obj: Raw, read: impl Fn(V) -> R<K>) -> R<Vec<(
         let atom = unsafe { (*tab.add(i)).atom };
         let key = V::own(cx, unsafe { qjs::JS_AtomToString(cx, atom) });
         let value = get_atom(cx, obj, atom);
-        match (read(key), value) {
+        match (to_string(cx, key.raw()), value) {
             (Ok(k), Ok(v)) => out.push((k, v)),
             _ => {
                 result = Err(Throw);
