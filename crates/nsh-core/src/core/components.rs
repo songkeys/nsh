@@ -3522,7 +3522,7 @@ impl<M: TextEngine> Core<M> {
                 enabled,
             } => {
                 self.components.js_keys = enabled;
-                let rust = !self.components.executor.keys.borrow().list.is_empty();
+                let rust = !self.components.executor.keys.borrow().is_empty();
                 Ok(Some(Op::Listen {
                     id: crate::ROOT_ID,
                     event: EventKind::KeyCommand,
@@ -10396,13 +10396,13 @@ impl<M: TextEngine> Core<M> {
     /// Runs the handler of a view's binding, with the text typed or else the
     /// keystroke as written.
     fn run_view_key(&mut self, binding: u32, typed: Option<String>) {
-        let (found, app) = {
-            let keys = self.components.executor.keys.borrow();
-            let app = keys.list.iter().any(|k| k.binding.id == binding && k.app);
-            (keys.handler(binding), app)
+        let found = {
+            let mut keys = self.components.executor.keys.borrow_mut();
+            let key = keys.matched(binding);
+            key.and_then(|k| Some((k.text.clone(), k.handler.clone()?, k.app)))
         };
-        // A binding removed since the platform matched it.
-        if let Some((text, handler)) = found {
+        // None: a binding removed since the platform matched it.
+        if let Some((text, handler, app)) = found {
             let text = typed.map_or(text, Rc::from);
             // One of every window's reads the focused window's scheme; a
             // window's own runs under its owner, in that window.
@@ -12349,6 +12349,7 @@ impl<M: TextEngine> Core<M> {
         if !needs_update {
             return;
         }
+        self.components.executor.keys.borrow_mut().end_turn();
         let keymap = self.keymap();
         let has_keys = !keymap.is_empty();
         let _ = self.apply_op(Op::SetProp {
@@ -12375,7 +12376,7 @@ impl<M: TextEngine> Core<M> {
             // apart from a popup's Escape and a drag's.
             return Arc::new(crate::keymap::Keymap::new(overlay));
         }
-        if keys.list.is_empty() && overlay.is_empty() {
+        if keys.is_empty() && overlay.is_empty() {
             keys.unplaced = false;
             keys.clear_host_windows();
             return self.components.js_keymap.clone();

@@ -128,6 +128,7 @@ impl App {
         bridge.sweep();
         let released = {
             let mut s = self.shared.borrow_mut();
+            s.keymap.turn = s.keymap.turn.wrapping_add(1);
             s.runs.take(out.len(), runs);
             // (The caller gives a large buffer's memory back.)
             match out.is_empty() {
