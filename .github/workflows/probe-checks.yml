@@ -1,0 +1,49 @@
+name: Checks of a branch
+on:
+  push:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTUP_TOOLCHAIN: "1.101.0"
+  CARGO_TERM_COLOR: never
+jobs:
+  run:
+    name: ${{ matrix.step.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [{"name": "1 cargo clippy -p nsh-core -p nsh-base --all-targets nsh-core/", "run": "cargo clippy -p nsh-core -p nsh-base --all-targets --features nsh-core/websocket,nsh-base/editor,nsh-base/plot,nsh-base/rich-editor -- -D warnings && cargo test -p nsh-core --features websocket"}, {"name": "2 cargo test -p nsh-base editor,plot,rich-editor --test base", "run": "cargo test -p nsh-base --features editor,plot,rich-editor --test base"}, {"name": "3 cargo test -p nsh-engine nsh-core/websocket --test engine", "run": "cargo test -p nsh-engine --features nsh-core/websocket --test engine"}, {"name": "4 git fetch -q --depth 1 origin 3127766faa728c13a0979571878f25", "run": "git fetch -q --depth 1 origin 3127766faa728c13a0979571878f25e30dbe3558 && git checkout -q FETCH_HEAD -- crates/nsh-core && cargo test -p nsh-base --features editor,plot,rich-editor --test base held_finger; true"}]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install clang and GTK
+        if: runner.os == 'Linux'
+        run: (grep -rls packages.microsoft.com /etc/apt/sources.list.d || true) | xargs -r sudo rm -f && sudo apt-get update -q && sudo apt-get install -qy clang libclang-dev libgtk-4-dev
+      - run: rustup toolchain install 1.101.0 --profile minimal -c clippy
+      - name: Use the toolchain's compiler directly
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "RUSTC=$(rustup which rustc)" >> "$GITHUB_ENV"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+          echo "RUST_MIN_STACK=268435456" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: checks-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: Run
+        shell: bash
+        env:
+          STEP: ${{ matrix.step.run }}
+        run: |
+          set +e +o pipefail
+          echo "$STEP"; bash -c "$STEP" > run.log 2>&1; code=$?
+          grep -aE "^(test result|error)|FAILED|panicked|✗|tests?: [0-9]|compatible with|^ *case-" run.log | sort | uniq -c | head -80
+          [ $code = 0 ] || tail -150 run.log
+          grep -aE "^warning" -A7 run.log | grep -v "manifest" | head -60
+          tail -3 run.log; echo "exit $code"; exit $code

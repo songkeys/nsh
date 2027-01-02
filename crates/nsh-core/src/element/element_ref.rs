@@ -595,8 +595,9 @@ impl ElementRef {
     }
 
     /// Called as the one finger down starts its touch: holding it is for
-    /// the element, unless an element inside it has the hold already (the
-    /// touch reaches the innermost one first). Whether the element has it.
+    /// the element, unless it is disabled or an element inside it has the
+    /// hold already (the touch reaches the innermost one first). Whether the
+    /// element has it.
     /// The views around the one that has it hear no long press of the
     /// finger, and after [`Self::cancel_press`] no `onPress` either, only
     /// that the press ended (`nsh-base`'s context menu, which a held finger
