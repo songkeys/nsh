@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use crate::keymap::KeyBinding;
+use crate::keymap::{KeyBinding, Undone};
 
 /// A view's shortcut handler: it gets the keystroke as written.
 pub(crate) type KeyHandler = Rc<dyn Fn(&str)>;
@@ -33,17 +33,33 @@ pub(crate) struct ViewKey {
     /// The owner it was bound under.
     pub(crate) owner: super::Owner,
     pub(crate) text: Rc<str>,
-    pub(crate) handler: KeyHandler,
+    /// None once it is undone: the rest stays in the list for the turn.
+    pub(crate) handler: Option<KeyHandler>,
     /// It takes typed characters ([`super::on_key_char`]), not its
     /// keystroke; its handler gets the text typed.
     pub(crate) typed: bool,
+    /// The turn it was bound in ([`ViewKeys::turn`]).
+    made: u32,
+}
+
+/// Who bound a view's shortcut and where it fires: its owner, its window,
+/// whether it is the app's and whether it takes typed characters.
+type By = (super::Owner, Option<super::ElementRef>, bool, bool);
+
+impl ViewKey {
+    fn by(&self) -> By {
+        (self.owner, self.window, self.app, self.typed)
+    }
 }
 
 /// The views' bindings, oldest first (the newest that may fire wins).
 #[derive(Default)]
 pub(crate) struct ViewKeys {
     next: u32,
+    /// With those undone in this turn, which have no handler.
     pub(crate) list: Vec<ViewKey>,
+    /// How many of `list` are undone.
+    gone: usize,
     /// The list changed since the core last made the table.
     pub(crate) changed: bool,
     /// The tree topology changed while bindings exist; re-check attached owners.
@@ -57,6 +73,10 @@ pub(crate) struct ViewKeys {
     /// How many [`super::suspend_shortcuts`] hold the app's shortcuts off:
     /// while any does, the table keeps only the overlays' Escape.
     pub(crate) suspended: u32,
+    /// The number of the turn ([`Self::end_turn`]).
+    turn: u32,
+    /// Those undone in the last turns.
+    undone: Undone<By>,
 }
 
 impl ViewKeys {
@@ -77,42 +97,87 @@ impl ViewKeys {
         self.list.push(ViewKey {
             binding: make(id),
             text,
-            handler,
+            handler: Some(handler),
             window,
             app,
             owner,
             typed,
+            made: self.turn,
         });
         self.changed = true;
         id
     }
 
+    /// Whether none is bound now.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.len() == self.gone
+    }
+
+    /// Where binding `id` is in the list, unless it is undone.
+    fn at(&self, id: u32) -> Option<usize> {
+        // Mostly one of the newest.
+        let at = self.list.iter().rposition(|k| k.binding.id == id)?;
+        self.list[at].handler.is_some().then_some(at)
+    }
+
     /// Removes the bindings with ids from `first` up to `end`, in one pass
-    /// over the list; returns them so they are dropped outside the borrow.
-    pub(crate) fn remove_range(&mut self, first: u32, end: u32) -> Vec<ViewKey> {
+    /// over the list; returns their handlers so they are dropped outside the
+    /// borrow.
+    pub(crate) fn remove_range(&mut self, first: u32, end: u32) -> Vec<Option<KeyHandler>> {
+        self.take_undone();
         // Ids only grow, so the list is in their order.
         let from = self.list.partition_point(|k| k.binding.id < first);
         let to = self.list.partition_point(|k| k.binding.id < end);
         self.changed |= from < to;
-        self.list.drain(from..to).collect()
+        self.list.drain(from..to).map(|k| k.handler).collect()
     }
 
     /// Updates `pass_through` on binding `id` in place without changing its id.
     pub(crate) fn set_pass_through(&mut self, id: u32, pass_through: bool) {
-        if let Some(key) = self.list.iter_mut().find(|k| k.binding.id == id)
-            && key.binding.pass_through != pass_through
+        if let Some(at) = self.at(id)
+            && self.list[at].binding.pass_through != pass_through
         {
-            key.binding.pass_through = pass_through;
+            self.list[at].binding.pass_through = pass_through;
             self.changed = true;
         }
     }
 
-    /// Removes binding `id`; returns it so it is dropped outside the borrow
-    /// (its handler may own what removes others).
-    pub(crate) fn remove(&mut self, id: u32) -> Option<ViewKey> {
-        let i = self.list.iter().position(|k| k.binding.id == id)?;
+    /// Undoes binding `id`; returns its handler so it is dropped outside the
+    /// borrow (it may own what removes others).
+    pub(crate) fn remove(&mut self, id: u32) -> Option<KeyHandler> {
+        let at = self.at(id)?;
+        self.gone += 1;
         self.changed = true;
-        Some(self.list.remove(i))
+        self.list[at].handler.take()
+    }
+
+    /// Ends the turn, as the core makes the next table: what is bound until
+    /// here is in it.
+    pub(crate) fn end_turn(&mut self) {
+        if self.is_empty() {
+            // None was made in place of those undone.
+            self.list.clear();
+            self.gone = 0;
+        }
+        self.take_undone();
+        self.turn = self.turn.wrapping_add(1);
+    }
+
+    /// Takes those undone in this turn out of the list, in one pass however
+    /// many they are, and notes them.
+    fn take_undone(&mut self) {
+        if self.gone == 0 {
+            return;
+        }
+        self.gone = 0;
+        let (undone, turn) = (&mut self.undone, self.turn);
+        self.list.retain(|k| {
+            let bound = k.handler.is_some();
+            if !bound {
+                undone.push(k.binding, k.by(), k.made, turn);
+            }
+            bound
+        });
     }
 
     /// The bindings as the platform matches them, each in its window's
@@ -135,6 +200,7 @@ impl ViewKeys {
             super::Owner,
         ) -> (Option<crate::NodeId>, Option<crate::NodeId>),
     ) -> (Vec<KeyBinding>, Vec<KeyBinding>) {
+        self.take_undone();
         let mut unplaced = false;
         // Bindings share a few owners (a component's effect binds many):
         // each is looked up once.
@@ -153,42 +219,35 @@ impl ViewKeys {
             }
             window
         };
-        let bindings: Vec<(bool, KeyBinding)> = self
-            .list
-            .iter()
-            .filter_map(|k| {
-                let typed = k.typed;
-                // A component host detached from the tree (`Op::Remove` before
-                // `Op::Release`) must not keep active shortcuts in any window.
-                let owner_window = resolve_owner(k.owner)?;
-                if k.app {
-                    return Some((typed, k.binding));
-                }
-                let window = match k.window {
-                    None => owner_window,
-                    Some(element) => match element.node() {
-                        Some(node) => node,
-                        None => {
-                            unplaced = true;
-                            return None;
-                        }
-                    },
-                };
-                // The focus in the main window stays while another window has
-                // the keyboard, whose keys are not that focus' own.
-                if window == crate::ROOT_ID && !(desktop && k.binding.for_focus) {
-                    return Some((typed, k.binding));
-                }
-                Some((typed, k.binding.in_window(window)))
-            })
-            .collect();
+        let (mut keys, mut typed) = (Vec::with_capacity(self.list.len()), Vec::new());
+        for k in &self.list {
+            // A component host detached from the tree (`Op::Remove` before
+            // `Op::Release`) must not keep active shortcuts in any window.
+            let Some(owner_window) = resolve_owner(k.owner) else {
+                continue;
+            };
+            let window = match k.window {
+                None => owner_window,
+                Some(element) => match element.node() {
+                    Some(node) => node,
+                    None => {
+                        unplaced = true;
+                        continue;
+                    }
+                },
+            };
+            // The focus in the main window stays while another window has
+            // the keyboard, whose keys are not that focus' own.
+            let everywhere = k.app || window == crate::ROOT_ID && !(desktop && k.binding.for_focus);
+            let list = if k.typed { &mut typed } else { &mut keys };
+            list.push(match everywhere {
+                true => k.binding,
+                false => k.binding.in_window(window),
+            });
+        }
         self.unplaced = unplaced;
         self.host_windows = hosts;
-        let (typed, keys): (Vec<_>, Vec<_>) = bindings.into_iter().partition(|(t, _)| *t);
-        (
-            keys.into_iter().map(|(_, b)| b).collect(),
-            typed.into_iter().map(|(_, b)| b).collect(),
-        )
+        (keys, typed)
     }
 
     /// Clears cached host-window resolutions when no view keys are active.
@@ -220,12 +279,23 @@ impl ViewKeys {
             .any(|&(host, last)| window_of_host(host) != last)
     }
 
-    /// Binding `id`'s keystroke as written and its handler.
-    pub(crate) fn handler(&self, id: u32) -> Option<(Rc<str>, KeyHandler)> {
-        self.list
-            .iter()
-            .find(|k| k.binding.id == id)
-            .map(|k| (k.text.clone(), k.handler.clone()))
+    /// The binding a key the platform matched as `id` is for: that one, or the
+    /// one bound in its place while the key was on its way.
+    pub(crate) fn matched(&mut self, id: u32) -> Option<&ViewKey> {
+        let at = match self.at(id) {
+            Some(at) => at,
+            None => self.instead(id)?,
+        };
+        Some(&self.list[at])
+    }
+
+    /// Where the one bound in place of `id`, which is gone, is in the list.
+    #[cold]
+    fn instead(&mut self, id: u32) -> Option<usize> {
+        self.take_undone();
+        let keys = self.list.iter().map(|k| (k.binding, k.by(), k.made));
+        let id = self.undone.instead(id, keys)?;
+        self.at(id)
     }
 }
 
@@ -259,7 +329,7 @@ mod tests {
         // Flipping pass_through marks changed while preserving id and handler.
         keys.set_pass_through(id, false);
         assert!(keys.changed);
-        assert!(keys.handler(id).is_some());
+        assert!(keys.matched(id).is_some());
         let (published, _) = keys.bindings(false, |_| (Some(1), Some(crate::ROOT_ID)));
         assert_eq!(published.len(), 1);
         assert_eq!(published[0].id, id);

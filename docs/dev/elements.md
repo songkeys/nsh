@@ -715,10 +715,10 @@ misses the deadline is not waited for again until it catches up (`docs/dev/macos
   (`MountItem::Keymap`); the platform matches a key against it on the spot, consumes it and reports the root's
   `KeyCommand` (the binding's id), so the main thread never waits for JS (`docs/dev/js-modules.md`, the macOS and
   Linux pages' "Keyboard"). An effect that binds a shortcut binds it again each time it runs, also while that key is
-  on its way to the app. Made again by the same owner in the same turn, a binding keeps its id
-  (`nsh_core::keymap::KeyBindings`): the key runs the new handler, and the platform keeps its table. No other binding
-  gets that id, and an action's id stays with its keystroke. In the browser a key comes on the app's own thread: before
-  the player matches one, it mounts the changes that wait. A binding that passes its key through (`passThrough`, Rust's
+  on its way to the app. The key then comes with the id of a binding that is gone. It runs the one the same owner made
+  again in the turn that undid it: `nsh_core::keymap::Undone` keeps a note of what was undone of late, for the bindings
+  of Rust components, of JS and of nshs. One made in a later turn or by another owner gets no such key, as the user may
+  not have known of it. A binding that passes its key through (`passThrough`, Rust's
   `KeyOptions::pass_through`; `KeyMatch::Notify`) is reported and the key goes on as if nothing were bound: Tab
   still moves the focus, which is how `Select` and `Combobox` close an open list on Tab. iOS and Android match a hardware keyboard's keys: iOS in `pressesBegan:` of a focused
   focusable view (before its raw keys), of its text inputs (before UIKit's text system) and of the root view

@@ -1,0 +1,49 @@
+name: Checks of a branch
+on:
+  push:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTUP_TOOLCHAIN: "1.101.0"
+  CARGO_TERM_COLOR: never
+jobs:
+  run:
+    name: ${{ matrix.step.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [{"name": "1 bash probe-keys/count.sh rust 09e23a45335e03bdc96a5faaae59b0", "run": "bash probe-keys/count.sh rust 09e23a45335e03bdc96a5faaae59b063987978a4 0 1"}]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install clang and GTK
+        if: runner.os == 'Linux'
+        run: (grep -rls packages.microsoft.com /etc/apt/sources.list.d || true) | xargs -r sudo rm -f && sudo apt-get update -q && sudo apt-get install -qy clang libclang-dev libgtk-4-dev
+      - run: rustup toolchain install 1.101.0 --profile minimal -c clippy
+      - name: Use the toolchain's compiler directly
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "RUSTC=$(rustup which rustc)" >> "$GITHUB_ENV"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+          echo "RUST_MIN_STACK=268435456" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: checks-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: Run
+        shell: bash
+        env:
+          STEP: ${{ matrix.step.run }}
+        run: |
+          set +e +o pipefail
+          echo "$STEP"; bash -c "$STEP" > run.log 2>&1; code=$?
+          grep -aE "^(test result|error)|FAILED|panicked|✗|tests?: [0-9]|compatible with|^ *case-" run.log | sort | uniq -c | head -80
+          [ $code = 0 ] || tail -150 run.log
+          grep -aE "^warning" -A7 run.log | grep -v "manifest" | head -60
+          tail -3 run.log; echo "exit $code"; exit $code

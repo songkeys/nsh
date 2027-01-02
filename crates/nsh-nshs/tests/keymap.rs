@@ -188,9 +188,9 @@ fn a_key_matched_before_a_shortcut_was_bound_again_runs_it() {
     let mut app = start("Again.tsx", AGAIN);
     let first = table(&take(&mut app)).expect("a table");
     let id = |key: &str| find(&first, key).expect(key).id;
+    // The keys come as the ids of the first table.
     for n in 1..=2 {
-        let ops = press(&mut app, id("f2"));
-        assert!(table(&ops).is_none(), "the platform has this table");
+        press(&mut app, id("f2"));
         assert_eq!(log(&press(&mut app, id("tab"))), format!("tab {n}"));
         for i in [0, 9] {
             let ops = press(&mut app, id(&format!("ctrl+{i}")));
